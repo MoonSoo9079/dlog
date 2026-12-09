@@ -19,7 +19,7 @@ func (s *Server) handleCompactStorage(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	slog.Info("database compacted")
+	slog.Info("tables optimized")
 	stats, err := s.store.StorageStats()
 	if err != nil {
 		writeStoreError(w, err)

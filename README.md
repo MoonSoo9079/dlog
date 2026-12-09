@@ -34,6 +34,9 @@ Requires Go 1.26 or newer.
 make build
 make test
 
+DLOG_MYSQL_USER=dlog \
+DLOG_MYSQL_PASSWORD=dlog \
+DLOG_MYSQL_DATABASE=dlog \
 DLOG_ADMIN_USER=admin \
 DLOG_ADMIN_PASSWORD=local-dev-admin-password \
 ./bin/dlog-server
@@ -46,7 +49,7 @@ DLOG_HOSTNAME="$(hostname)" \
 ./bin/dlog-agent
 ```
 
-Open http://127.0.0.1:8080 and sign in as `admin` with `local-dev-admin-password`. That password is for a local lab. The server logs a warning when it is short, and when it has just generated the agent key.
+Open http://127.0.0.1:8080 and sign in as `admin` with `local-dev-admin-password`. That password is for a local lab. The server logs a warning when it is short, and when it has just generated the agent key. Logs are stored in MySQL. The binary expects a database named `dlog` on `127.0.0.1:3306` for the user `dlog`. `make test` creates throwaway databases as `root`, password `dlog-root`, unless `DLOG_MYSQL_ROOT_USER` or `DLOG_MYSQL_ROOT_PASSWORD` is set. The lab compose file publishes that MySQL on port 3306.
 
 If you do not set a password, the first start creates the admin account, writes the password to `data/server/admin.password`, and prints it once. Later starts leave existing accounts alone. When the agent key variables are empty, the server writes `psk.id` and `psk.key` beside that password. Read those files into `DLOG_PSK_ID` and `DLOG_PSK_KEY` on each agent.
 
@@ -76,7 +79,7 @@ To run only the server:
 docker compose -f deploy/server-compose.yaml up -d --build
 ```
 
-That file publishes host port 8080 to container port 8080 and stores the database in a volume. The server image is based on `gcr.io/distroless/static-debian12:nonroot` and runs as UID/GID `65532` with no shell. Named Docker volumes inherit `/var/lib/dlog` ownership automatically; if you bind-mount a host directory instead, make it writable by UID `65532` or set `user:` on the service. Leave `DLOG_ADMIN_PASSWORD` unset to generate the first admin password into that volume. Leave the agent key variables unset to generate `psk.id` and `psk.key` there, then set the same values on each agent. Setting both variables uses that id and key and writes them into the volume on every start. `DLOG_PUBLISH_PORT` changes the host port. It is not a server setting. Leave `DLOG_ADDR` at `:8080` unless you also change the port mapping.
+That file publishes host port 8080 to container port 8080 and stores logs in MySQL. The MySQL data directory is its own volume. The server image is based on `gcr.io/distroless/static-debian12:nonroot` and runs as UID/GID `65532` with no shell. Named Docker volumes inherit `/var/lib/dlog` ownership automatically; if you bind-mount a host directory instead, make it writable by UID `65532` or set `user:` on the service. Leave `DLOG_ADMIN_PASSWORD` unset to generate the first admin password into that volume. Leave the agent key variables unset to generate `psk.id` and `psk.key` there, then set the same values on each agent. Setting both variables uses that id and key and writes them into the volume on every start. `DLOG_PUBLISH_PORT` changes the host port. It is not a server setting. Leave `DLOG_ADDR` at `:8080` unless you also change the port mapping.
 
 `deploy/agent-compose.yaml` and `deploy/server-compose.yaml` set every `DLOG_` variable the agent and the server read. An unset variable uses the default written in the file. Paths that follow a volume stay on that mount: the agent state directory and the server data directory. Configuration says what each variable does and why it is set.
 
@@ -86,7 +89,7 @@ The agent uses HTTPS and does not check the server certificate. The shared key a
 
 `.github/workflows/publish.yml` pushes both images to GitHub Container Registry. A push to `main` or `master` publishes `ghcr.io/<owner>/dlog-server:latest` and `ghcr.io/<owner>/dlog-agent:latest`. This repository's branch is `main`.
 
-A version tag publishes those images under that version. `v0.1.0` and `0.1.0` both publish `:0.1.0`. A tag that starts with `v` also publishes that exact name, so `:v0.1.0` works. The server and the agent report the closest reachable version tag, without a leading `v`. A checkout with no version tag reports `0.1.0`.
+A version tag publishes those images under that version. `v0.1.0` and `0.1.0` both publish `:0.1.0`. A tag that starts with `v` also publishes that exact name, so `:v0.1.0` works. The same tag opens a GitHub Release whose body is `.github/releases/<tag>.md` from that commit. The package page for the image links to that release. The server and the agent report the closest reachable version tag, without a leading `v`. A checkout with no version tag reports `0.1.0`.
 
 `<owner>` is the GitHub user or organization, in lowercase. The first push creates the packages. A private repository keeps them private until you change the package visibility. Pulls of a private package need a GitHub token with `read:packages`.
 
@@ -117,7 +120,7 @@ The console is served by `dlog-server`.
 - The host list on the left is for reading logs. Hosts appear there after an agent registers. A display name, when set, is the name on that row. The hostname stays underneath it.
 - Admin opens a page for hosts and settings. Under Hosts you set a display name, move a host into one group, view agent and Docker versions, disable, enable, or delete a host, and inspect or delete inactive containers and their stored logs. Admins can also remove an exited or offline container directly from its filter chip in Logs.
 - General is where an admin changes the server name and the sign-in tagline, how long logs are stored, whether exited containers are auto-pruned after inactivity, how long a session lasts, and how soon a quiet host looks offline.
-- Storage shows SQLite database and WAL size on disk, stored line counts per host, retained log range, and a **Compact database** action (`VACUUM`).
+- Storage shows the MySQL table size, stored line counts per host, the retained log range, and an **Optimize tables** action.
 - Registration turns automatic registration on or off, picks the group new hosts join, and approves a host that registered while that was off.
 - Shared key keeps the pre-shared id and key. Generating or replacing it stops new registration until each agent has the new id and key. Hosts that already have a token keep sending logs. The key is shown once, when it is generated.
 - Groups is where you create, rename, or delete groups. A user sees every host, or only the groups you tick. Hosts with no group stay visible to admins and to users who can see all hosts. Deleting a group removes it from those users, and the hosts in it leave their view.
@@ -166,8 +169,8 @@ Deleting a host deletes its stored logs. The agent will register that hostname a
 | DELETE | `/api/v1/admin/pending/{hostname}` | admin. Drops a waiting registration. |
 | GET | `/api/v1/admin/psk` | admin. Id, key fingerprint, and the data-directory files the server wrote (`psk.id`, `psk.key`). The key is not included. |
 | POST | `/api/v1/admin/psk` | admin. `{"action":"generate"}` writes a new id and key and returns the key once. `{"action":"replace","psk_id","psk_key"}` installs an id and a 32-byte key. The key is unpadded base64url. |
-| GET | `/api/v1/admin/storage` | admin. SQLite DB/WAL size, total log count, host/container counts, oldest/newest log timestamps, and per-host line counts. |
-| POST | `/api/v1/admin/storage/compact` | admin. Checkpoints the WAL and runs `VACUUM`, returning updated storage stats. |
+| GET | `/api/v1/admin/storage` | admin. MySQL data and index size, free space, total log count, host/container counts, oldest/newest log timestamps, and per-host line counts. |
+| POST | `/api/v1/admin/storage/compact` | admin. Runs `OPTIMIZE TABLE` and returns updated storage stats. |
 
 A group name is 1–64 characters, starts with a letter or digit, and then uses letters, digits, spaces, `.`, `_`, or `-`. Names are unique ignoring case.
 
@@ -186,7 +189,12 @@ The server image sets `DLOG_DATA_DIR=/var/lib/dlog` and `DLOG_ADDR=:8080`. The a
 | Variable | Flag | Default | What it does |
 | --- | --- | --- | --- |
 | `DLOG_ADDR` | `-addr` | `:8080` | Address the server listens on. The image and `deploy/server-compose.yaml` keep `:8080` because that is the container port the file publishes. Change it only together with that port mapping. |
-| `DLOG_DATA_DIR` | `-data-dir` | `data/server` | Directory for the database, the generated admin password, and the generated agent key. The image and the server compose file use `/var/lib/dlog` because that directory is the persistent volume. |
+| `DLOG_DATA_DIR` | `-data-dir` | `data/server` | Directory for the generated admin password and the generated agent key. The image and the server compose file use `/var/lib/dlog` because that directory is the persistent volume. Logs are not stored here. |
+| `DLOG_MYSQL_HOST` | `-mysql-host` | `127.0.0.1` | MySQL host. The compose files set `mysql`, the service name on the compose network. |
+| `DLOG_MYSQL_PORT` | `-mysql-port` | `3306` | MySQL port. |
+| `DLOG_MYSQL_USER` | `-mysql-user` | `dlog` | MySQL account. The server compose file passes `DLOG_MYSQL_USER`. |
+| `DLOG_MYSQL_PASSWORD` | `-mysql-password` | empty | Password for that account. The server compose file passes `DLOG_MYSQL_PASSWORD`, and its default there is `dlog`. The password is not logged. |
+| `DLOG_MYSQL_DATABASE` | `-mysql-database` | `dlog` | Database name. The server creates its tables in this database. The MySQL image creates the database on first start from the same name. |
 | `DLOG_ADMIN_USER` | `-admin-user` | `admin` | Username of the first account. It is read only when the database has no accounts. A later start does not rename the account. |
 | `DLOG_ADMIN_PASSWORD` | `-admin-password` | empty | Password of that first account. Empty makes the server generate one, print it once, and store it in `admin.password` inside the data directory. The server compose file leaves it empty so the first start still does that. Set it when the first password should be one you chose. |
 | `DLOG_PSK_ID` | `-psk-id` | empty | Shared agent PSK id. Empty, together with an empty `DLOG_PSK_KEY`, keeps or generates `psk.id` in the data directory. Set both to use an id and key you already have. A set pair is written into the data directory on every start, so a key changed in Settings is replaced on the next restart. The server compose file leaves both empty so the generated key stays in the data volume. The id is logged. The key is not. |
@@ -226,10 +234,11 @@ Compose reads these names. The server and the agent do not.
 | Variable | What it does |
 | --- | --- |
 | `DLOG_PUBLISH_PORT` | Host port forwarded to container port 8080 in `deploy/server-compose.yaml`. The default is `8080`. It does not change `DLOG_ADDR`. |
+| `DLOG_MYSQL_ROOT_PASSWORD` | Root password for the MySQL service in `deploy/server-compose.yaml`. The default is `dlog-root`. The server does not use this account. |
 
 ## Storage
 
-Logs sit in one SQLite database, `dlog.db`, in the server data directory, with WAL mode when the filesystem allows it. That is enough for a homelab or a small fleet. It is not a multi-node log cluster. Put the data directory on a local disk.
+Logs sit in MySQL. The server creates its tables on startup. There is no import from an older SQLite file. Put the MySQL data volume on a local disk.
 
 A janitor runs once a minute and deletes lines older than the retention window from Settings. Operators query through indexes on host and container. A leading-wildcard `LIKE` search is fine at this size and will get slower as the table grows.
 

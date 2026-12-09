@@ -63,13 +63,13 @@ UPDATE hosts SET last_seen_at=?, agent_version=?, docker_version=?, dropped=? WH
 			}
 			if _, err := tx.Exec(`
 INSERT INTO containers (host_id, container_id, name, image, labels, state, last_seen_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(host_id, container_id) DO UPDATE SET
-  name=excluded.name,
-  image=excluded.image,
-  labels=excluded.labels,
-  state=excluded.state,
-  last_seen_at=excluded.last_seen_at`,
+VALUES (?, ?, ?, ?, ?, ?, ?) AS new
+ON DUPLICATE KEY UPDATE
+  name=new.name,
+  image=new.image,
+  labels=new.labels,
+  state=new.state,
+  last_seen_at=new.last_seen_at`,
 				hostID, c.ID, c.Name, c.Image, labels, state, now); err != nil {
 				return err
 			}
@@ -127,7 +127,7 @@ func (s *Store) DeleteContainer(hostID, containerID string) error {
 		return ErrContainerRunning
 	}
 	for {
-		res, err := s.db.Exec(`DELETE FROM logs WHERE id IN (SELECT id FROM logs WHERE host_id=? AND container_id=? LIMIT 5000)`, hostID, containerID)
+		res, err := s.db.Exec(`DELETE FROM logs WHERE id IN (SELECT id FROM (SELECT id FROM logs WHERE host_id=? AND container_id=? LIMIT 5000) AS batch)`, hostID, containerID)
 		if err != nil {
 			return err
 		}

@@ -75,7 +75,12 @@ func TestContainerIDIgnoresOtherContainersOnTheHost(t *testing.T) {
 }
 
 func TestAgentShipsLogs(t *testing.T) {
-	st, err := server.Open(t.TempDir() + "/dlog.db")
+	cfg, cleanup, err := server.ProvisionTestDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	st, err := server.Open(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

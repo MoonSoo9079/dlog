@@ -26,6 +26,7 @@ import (
 type config struct {
 	Addr          string
 	DataDir       string
+	MySQL         server.DBConfig
 	AdminUser     string
 	AdminPassword string
 	PSKID         string
@@ -65,7 +66,12 @@ func parseConfig(args []string) (config, error) {
 	fs.SetOutput(os.Stderr)
 	cfg := config{Retention: retention}
 	fs.StringVar(&cfg.Addr, "addr", cli.Env("DLOG_ADDR", ":8080"), "listen address")
-	fs.StringVar(&cfg.DataDir, "data-dir", cli.Env("DLOG_DATA_DIR", "data/server"), "directory for the database and generated files")
+	fs.StringVar(&cfg.DataDir, "data-dir", cli.Env("DLOG_DATA_DIR", "data/server"), "directory for the generated admin password and agent key")
+	fs.StringVar(&cfg.MySQL.Host, "mysql-host", cli.Env("DLOG_MYSQL_HOST", "127.0.0.1"), "MySQL host")
+	fs.StringVar(&cfg.MySQL.Port, "mysql-port", cli.Env("DLOG_MYSQL_PORT", "3306"), "MySQL port")
+	fs.StringVar(&cfg.MySQL.User, "mysql-user", cli.Env("DLOG_MYSQL_USER", "dlog"), "MySQL user")
+	fs.StringVar(&cfg.MySQL.Password, "mysql-password", cli.Env("DLOG_MYSQL_PASSWORD", ""), "MySQL password")
+	fs.StringVar(&cfg.MySQL.Database, "mysql-database", cli.Env("DLOG_MYSQL_DATABASE", "dlog"), "MySQL database name")
 	fs.StringVar(&cfg.AdminUser, "admin-user", cli.Env("DLOG_ADMIN_USER", "admin"), "username of the first admin account, used only when the database has no accounts")
 	fs.StringVar(&cfg.AdminPassword, "admin-password", cli.Env("DLOG_ADMIN_PASSWORD", ""), "password of the first admin account; generated on first start when empty")
 	fs.StringVar(&cfg.PSKID, "psk-id", cli.Env("DLOG_PSK_ID", ""), "shared agent PSK id; generated and stored in the data directory when empty")
@@ -125,10 +131,11 @@ func run(cfg config) error {
 			slog.Info("agent psk", "id", psk.ID(), "sha256", agentcred.Fingerprint(psk))
 		}
 	}
-	st, err := server.Open(filepath.Join(cfg.DataDir, "dlog.db"))
+	st, err := server.Open(cfg.MySQL)
 	if err != nil {
 		return err
 	}
+	slog.Info("mysql", "host", cfg.MySQL.Host, "database", cfg.MySQL.Database)
 	defer st.Close()
 	if err := st.SeedRetention(cfg.Retention); err != nil {
 		return err

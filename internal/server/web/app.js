@@ -1484,15 +1484,15 @@ function initAdmin() {
   }
 
   async function compactDatabase() {
-    if (!confirm("Compact the SQLite database now? Log ingestion may pause briefly while VACUUM runs.")) return;
+    if (!confirm("Optimize the MySQL tables now? Log ingestion may pause briefly while they rebuild.")) return;
     const btn = document.getElementById("compact-db");
     if (btn) btn.disabled = true;
     const label = btn ? btn.textContent : "";
-    if (btn) btn.textContent = "Compacting...";
+    if (btn) btn.textContent = "Optimizing...";
     try {
       const stats = await api("/api/v1/admin/storage/compact", { method: "POST", body: "{}" });
       paintStorage(stats);
-      toast("Database compacted");
+      toast("Tables optimized");
     } catch (err) {
       toast(err.message);
     } finally {
@@ -1505,9 +1505,8 @@ function initAdmin() {
 
   function paintStorage(s) {
     if (!s) return;
-    const totalBytes = (s.db_bytes || 0) + (s.wal_bytes || 0);
-    document.getElementById("storage-size").textContent = formatBytes(totalBytes);
-    document.getElementById("storage-wal").textContent = "db " + formatBytes(s.db_bytes || 0) + " · wal " + formatBytes(s.wal_bytes || 0);
+    document.getElementById("storage-size").textContent = formatBytes(s.db_bytes || 0);
+    document.getElementById("storage-wal").textContent = "free " + formatBytes(s.free_bytes || 0);
     document.getElementById("storage-lines").textContent = Number(s.log_count || 0).toLocaleString();
     const rangeEl = document.getElementById("storage-range");
     if (s.oldest_log_at && s.newest_log_at) {

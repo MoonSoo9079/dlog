@@ -70,8 +70,8 @@ func (s *Store) registerHost(hostname, agentVersion string, force bool) (Host, s
 	if errors.Is(err, sql.ErrNoRows) {
 		if !force && !s.settingsSnapshot().AutoRegister {
 			_, err = tx.Exec(`
-INSERT INTO pending_hosts (hostname, agent_version, requested_at) VALUES (?, ?, ?)
-ON CONFLICT(hostname) DO UPDATE SET agent_version=excluded.agent_version, requested_at=excluded.requested_at`,
+INSERT INTO pending_hosts (hostname, agent_version, requested_at) VALUES (?, ?, ?) AS new
+ON DUPLICATE KEY UPDATE agent_version=new.agent_version, requested_at=new.requested_at`,
 				hostname, clipVersion(agentVersion), now.UnixMilli())
 			if err != nil {
 				return Host{}, "", false, err
@@ -193,7 +193,7 @@ func (s *Store) DeleteHost(id string) error {
 		return ErrNotFound
 	}
 	for {
-		res, err := s.db.Exec(`DELETE FROM logs WHERE id IN (SELECT id FROM logs WHERE host_id=? LIMIT 5000)`, id)
+		res, err := s.db.Exec(`DELETE FROM logs WHERE id IN (SELECT id FROM (SELECT id FROM logs WHERE host_id=? LIMIT 5000) AS batch)`, id)
 		if err != nil {
 			return err
 		}

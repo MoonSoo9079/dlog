@@ -60,7 +60,7 @@ func (s *Store) DeleteGroup(id string) error {
 	if _, err := tx.Exec(`UPDATE hosts SET group_id=NULL WHERE group_id=?`, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE settings SET value='' WHERE key='default_group_id' AND value=?`, id); err != nil {
+	if _, err := tx.Exec(`UPDATE settings SET value='' WHERE skey='default_group_id' AND value=?`, id); err != nil {
 		return err
 	}
 	res, err := tx.Exec(`DELETE FROM host_groups WHERE id=?`, id)
@@ -117,7 +117,7 @@ func (s *Store) Group(id string) (Group, error) {
 }
 
 func (s *Store) ListGroups() ([]Group, error) {
-	rows, err := s.db.Query(groupSelect + ` ORDER BY g.name COLLATE NOCASE, g.id`)
+	rows, err := s.db.Query(groupSelect + ` ORDER BY g.name, g.id`)
 	if err != nil {
 		return nil, err
 	}

@@ -1,9 +1,7 @@
 package server
 
 import (
-	"database/sql"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -12,7 +10,12 @@ import (
 
 func testStore(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(filepath.Join(t.TempDir(), "dlog.db"))
+	cfg, cleanup, err := ProvisionTestDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	s, err := Open(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,58 +189,6 @@ func TestGroups(t *testing.T) {
 	}
 }
 
-func TestMigrateHostGroups(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "dlog.db")
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`
-CREATE TABLE hosts (
-  id TEXT PRIMARY KEY,
-  hostname TEXT NOT NULL UNIQUE,
-  token_hash TEXT NOT NULL UNIQUE,
-  status TEXT NOT NULL DEFAULT 'enabled',
-  agent_version TEXT NOT NULL DEFAULT '',
-  docker_version TEXT NOT NULL DEFAULT '',
-  metadata TEXT NOT NULL DEFAULT '{}',
-  dropped INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  last_seen_at INTEGER
-)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`INSERT INTO hosts (id, hostname, token_hash, status, created_at) VALUES ('hst_old', 'old-host', 'hash', 'enabled', 1700000000000)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
-	hosts, err := s.ListHosts()
-	if err != nil || len(hosts) != 1 || hosts[0].Hostname != "old-host" || hosts[0].GroupID != "" {
-		t.Fatalf("migrated hosts: %+v %v", hosts, err)
-	}
-	g, err := s.CreateGroup("Lab")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetHostGroup(hosts[0].ID, g.ID); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.Host(hosts[0].ID)
-	if err != nil || got.GroupID != g.ID {
-		t.Fatalf("assigned: %+v %v", got, err)
-	}
-}
-
 func TestPurgeAndSession(t *testing.T) {
 	s := testStore(t)
 	host, _, err := s.CreateHost("web-02")
@@ -339,41 +290,6 @@ func TestUsers(t *testing.T) {
 	}
 }
 
-func TestMigrateSessions(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "dlog.db")
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TABLE sessions (id_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO sessions (id_hash, expires_at) VALUES ('old', 9999999999999)`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
-	acct, err := s.CreateUser("admin", "password-ok", RoleAdmin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _, err := s.CreateSession(acct.ID, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, ok, err := s.TouchSession(raw, time.Hour)
-	if err != nil || !ok || got.ID != acct.ID {
-		t.Fatalf("session after migration: %+v %v %v", got, ok, err)
-	}
-}
-
 func TestIngestDropsDuplicateLine(t *testing.T) {
 	s := testStore(t)
 	host, _, err := s.CreateHost("web-01")
@@ -399,105 +315,6 @@ func TestIngestDropsDuplicateLine(t *testing.T) {
 	n, err = s.Ingest(host.ID, []protocol.Record{other, sample(now, "next")})
 	if err != nil || n != 2 {
 		t.Fatalf("distinct lines: %d %v", n, err)
-	}
-}
-
-func TestMigrateDuplicateLinesAndDisplayName(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "dlog.db")
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`
-CREATE TABLE hosts (
-  id TEXT PRIMARY KEY,
-  hostname TEXT NOT NULL UNIQUE,
-  token_hash TEXT NOT NULL UNIQUE,
-  status TEXT NOT NULL DEFAULT 'enabled',
-  agent_version TEXT NOT NULL DEFAULT '',
-  docker_version TEXT NOT NULL DEFAULT '',
-  metadata TEXT NOT NULL DEFAULT '{}',
-  dropped INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  last_seen_at INTEGER,
-  group_id TEXT
-);
-CREATE TABLE logs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  host_id TEXT NOT NULL,
-  container_id TEXT NOT NULL,
-  container_name TEXT NOT NULL,
-  image TEXT NOT NULL DEFAULT '',
-  stream TEXT NOT NULL,
-  ts INTEGER NOT NULL,
-  message TEXT NOT NULL
-);
-INSERT INTO hosts (id, hostname, token_hash, status, created_at) VALUES ('hst_old', 'old-host', 'hash', 'enabled', 1);
-INSERT INTO logs (host_id, container_id, container_name, image, stream, ts, message) VALUES
-  ('hst_old', 'abc123abc123', 'app', 'demo:1', 'stdout', 1000, 'same'),
-  ('hst_old', 'abc123abc123', 'app', 'demo:1', 'stdout', 1000, 'same'),
-  ('hst_old', 'abc123abc123', 'app', 'demo:1', 'stdout', 1000, 'other');
-`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
-	lines, err := s.Logs(LogFilter{HostID: "hst_old"})
-	if err != nil || len(lines) != 2 {
-		t.Fatalf("deduped lines: %+v %v", lines, err)
-	}
-	if err := s.SetDisplayName("hst_old", "Edge"); err != nil {
-		t.Fatal(err)
-	}
-	again, _, created, err := s.Register("old-host", "0.1.0")
-	if err != nil || created || again.ID != "hst_old" || again.Hostname != "old-host" || again.DisplayName != "Edge" {
-		t.Fatalf("register kept name: %+v created=%v %v", again, created, err)
-	}
-	n, err := s.Ingest(again.ID, []protocol.Record{sample(time.UnixMilli(1000).UTC(), "same")})
-	if err != nil || n != 0 {
-		t.Fatalf("retry after migration: %d %v", n, err)
-	}
-	lines, err = s.Logs(LogFilter{HostID: again.ID})
-	if err != nil || len(lines) != 2 {
-		t.Fatalf("still two lines: %+v %v", lines, err)
-	}
-}
-
-func TestMigrateUserAccess(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "dlog.db")
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`
-CREATE TABLE users (
-  id TEXT PRIMARY KEY,
-  username TEXT NOT NULL,
-  password_hash TEXT NOT NULL,
-  role TEXT NOT NULL,
-  created_at INTEGER NOT NULL
-);
-INSERT INTO users (id, username, password_hash, role, created_at) VALUES ('usr_old', 'ada', 'x', 'user', 1);
-`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
-	acct, err := s.User("usr_old")
-	if err != nil || !acct.AllHosts || len(acct.GroupIDs) != 0 || acct.Username != "ada" || acct.Source != SourceLocal {
-		t.Fatalf("migrated account: %+v %v", acct, err)
 	}
 }
 

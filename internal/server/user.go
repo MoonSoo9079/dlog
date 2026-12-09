@@ -140,7 +140,7 @@ func (s *Store) classifyLogin(username, password string) (Account, loginKind, er
 	var created int64
 	var all int
 	var acct Account
-	err := s.db.QueryRow(`SELECT id, username, password_hash, role, all_hosts, source, created_at FROM users WHERE username = ? COLLATE NOCASE`, username).
+	err := s.db.QueryRow(`SELECT id, username, password_hash, role, all_hosts, source, created_at FROM users WHERE username = ?`, username).
 		Scan(&acct.ID, &acct.Username, &hash, &acct.Role, &all, &acct.Source, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
@@ -195,7 +195,7 @@ func (s *Store) User(id string) (Account, error) {
 }
 
 func (s *Store) ListUsers() ([]Account, error) {
-	rows, err := s.db.Query(`SELECT id, username, role, all_hosts, source, created_at FROM users ORDER BY username COLLATE NOCASE, id`)
+	rows, err := s.db.Query(`SELECT id, username, role, all_hosts, source, created_at FROM users ORDER BY username, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +376,7 @@ func (s *Store) UpsertDirectoryUser(username, role string) (Account, error) {
 	}
 	defer tx.Rollback()
 	var id, current, source string
-	err = tx.QueryRow(`SELECT id, role, source FROM users WHERE username = ? COLLATE NOCASE`, username).Scan(&id, &current, &source)
+	err = tx.QueryRow(`SELECT id, role, source FROM users WHERE username = ?`, username).Scan(&id, &current, &source)
 	if errors.Is(err, sql.ErrNoRows) {
 		id = token.NewID("usr_")
 		now := time.Now().UTC()

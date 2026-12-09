@@ -68,19 +68,18 @@ func (s *Store) IngestWithLines(hostID string, records []protocol.Record) (int, 
 	for _, r := range records {
 		if _, err := tx.Exec(`
 INSERT INTO containers (host_id, container_id, name, image, labels, state, last_seen_at)
-VALUES (?, ?, ?, ?, '{}', 'running', ?)
-ON CONFLICT(host_id, container_id) DO UPDATE SET
-  name=excluded.name,
-  image=excluded.image,
+VALUES (?, ?, ?, ?, '{}', 'running', ?) AS new
+ON DUPLICATE KEY UPDATE
+  name=new.name,
+  image=new.image,
   state='running',
-  last_seen_at=excluded.last_seen_at`,
+  last_seen_at=new.last_seen_at`,
 			hostID, r.ContainerID, r.ContainerName, r.Image, now); err != nil {
 			return 0, nil, err
 		}
 		res, err := tx.Exec(`
-INSERT INTO logs (host_id, container_id, container_name, image, stream, ts, message, line_key)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(host_id, line_key) DO NOTHING`,
+INSERT IGNORE INTO logs (host_id, container_id, container_name, image, stream, ts, message, line_key)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			hostID, r.ContainerID, r.ContainerName, r.Image, r.Stream, r.Timestamp.UnixMilli(), r.Message, lineKey(r))
 		if err != nil {
 			return 0, nil, err
@@ -217,11 +216,11 @@ func buildLogQuery(f LogFilter, limit int, ascending bool) (string, []any, bool)
 		args = append(args, f.Stream)
 	}
 	if f.Query != "" {
-		where = append(where, `l.message LIKE ? ESCAPE '\'`)
+		where = append(where, `l.message LIKE ? ESCAPE '\\'`)
 		args = append(args, likeContains(f.Query))
 	}
 	if f.Exclude != "" {
-		where = append(where, `l.message NOT LIKE ? ESCAPE '\'`)
+		where = append(where, `l.message NOT LIKE ? ESCAPE '\\'`)
 		args = append(args, likeContains(f.Exclude))
 	}
 	if f.Level != "" {
@@ -295,7 +294,7 @@ func levelSQLCondition(level string) (string, []any) {
 	parts := make([]string, len(toks))
 	args := make([]any, len(toks))
 	for i, tok := range toks {
-		parts[i] = `LOWER(l.message) LIKE ? ESCAPE '\'`
+		parts[i] = `LOWER(l.message) LIKE ? ESCAPE '\\'`
 		args[i] = likeContains(tok)
 	}
 	return "(" + strings.Join(parts, " OR ") + ")", args
@@ -318,7 +317,7 @@ func (s *Store) PurgeLogs(before time.Time) (int64, error) {
 	cutoff := before.UnixMilli()
 	var total int64
 	for {
-		res, err := s.db.Exec(`DELETE FROM logs WHERE id IN (SELECT id FROM logs WHERE ts<? LIMIT 5000)`, cutoff)
+		res, err := s.db.Exec(`DELETE FROM logs WHERE id IN (SELECT id FROM (SELECT id FROM logs WHERE ts<? LIMIT 5000) AS batch)`, cutoff)
 		if err != nil {
 			return total, err
 		}

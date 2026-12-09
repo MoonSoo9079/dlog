@@ -229,7 +229,7 @@ func (s *Store) settingsSnapshot() Settings {
 }
 
 func (s *Store) loadSettings() error {
-	rows, err := s.db.Query(`SELECT key, value FROM settings`)
+	rows, err := s.db.Query(`SELECT skey, value FROM settings`)
 	if err != nil {
 		return err
 	}
@@ -331,7 +331,7 @@ func (s *Store) SeedRetention(d time.Duration) error {
 	if d > maxRetention {
 		d = maxRetention
 	}
-	_, err := s.db.Exec(`INSERT INTO settings (key, value) VALUES ('retention_ms', ?) ON CONFLICT(key) DO NOTHING`, strconv.FormatInt(d.Milliseconds(), 10))
+	_, err := s.db.Exec(`INSERT IGNORE INTO settings (skey, value) VALUES ('retention_ms', ?)`, strconv.FormatInt(d.Milliseconds(), 10))
 	if err != nil {
 		return err
 	}
@@ -377,7 +377,7 @@ func (s *Store) SaveSettings(cfg Settings) error {
 		{"ldap_admin_group", cfg.LDAPAdminGroup},
 	}
 	for _, pair := range pairs {
-		_, err := tx.Exec(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, pair.key, pair.value)
+		_, err := tx.Exec(`INSERT INTO settings (skey, value) VALUES (?, ?) AS new ON DUPLICATE KEY UPDATE value=new.value`, pair.key, pair.value)
 		if err != nil {
 			return err
 		}

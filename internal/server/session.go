@@ -51,8 +51,8 @@ WHERE s.id_hash=? AND s.expires_at>?`, token.Hash(raw), now.UnixMilli()).
 		return Account{}, false, false, err
 	}
 	wantExp := now.Add(ttl).UnixMilli()
-	// Avoid writing to SQLite on every 1-second log poll; extend when the
-	// stored expiry falls more than a minute behind the sliding window.
+	// Avoid writing on every 1-second log poll; extend when the stored expiry
+	// falls more than a minute behind the sliding window.
 	if wantExp-expiresAt < sessionRefreshGap.Milliseconds() {
 		return acct, true, false, nil
 	}

@@ -2,7 +2,8 @@ package server
 
 import (
 	"database/sql"
-	"os"
+	"fmt"
+	"strings"
 	"time"
 )
 
@@ -15,7 +16,7 @@ type HostStorage struct {
 
 type StorageStats struct {
 	DBBytes        int64         `json:"db_bytes"`
-	WALBytes       int64         `json:"wal_bytes"`
+	FreeBytes      int64         `json:"free_bytes"`
 	LogCount       int64         `json:"log_count"`
 	HostCount      int           `json:"host_count"`
 	ContainerCount int           `json:"container_count"`
@@ -27,18 +28,17 @@ type StorageStats struct {
 
 func (s *Store) StorageStats() (StorageStats, error) {
 	var out StorageStats
-	if s.dbPath != "" {
-		if info, err := os.Stat(s.dbPath); err == nil {
-			out.DBBytes = info.Size()
-		}
-		if info, err := os.Stat(s.dbPath + "-wal"); err == nil {
-			out.WALBytes = info.Size()
-		}
+	if err := s.db.QueryRow(`
+SELECT CAST(COALESCE(SUM(data_length + index_length), 0) AS SIGNED),
+       CAST(COALESCE(SUM(data_free), 0) AS SIGNED)
+FROM information_schema.tables
+WHERE table_schema = DATABASE()`).Scan(&out.DBBytes, &out.FreeBytes); err != nil {
+		return StorageStats{}, err
 	}
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM hosts`).Scan(&out.HostCount); err != nil {
 		return StorageStats{}, err
 	}
-	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN state <> 'running' THEN 1 ELSE 0 END), 0) FROM containers`).Scan(&out.ContainerCount, &out.ExitedCount); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(*), CAST(COALESCE(SUM(CASE WHEN state <> 'running' THEN 1 ELSE 0 END), 0) AS SIGNED) FROM containers`).Scan(&out.ContainerCount, &out.ExitedCount); err != nil {
 		return StorageStats{}, err
 	}
 	var oldest, newest sql.NullInt64
@@ -74,16 +74,23 @@ ORDER BY n DESC, lower(CASE WHEN h.display_name <> '' THEN h.display_name ELSE h
 	return out, rows.Err()
 }
 
-// Compact checkpoints the WAL and runs VACUUM to reclaim freed SQLite pages.
+// Compact rebuilds the tables so InnoDB can return freed pages.
 func (s *Store) Compact() error {
 	s.compactMu.Lock()
 	defer s.compactMu.Unlock()
-	if err := execPragma(s.db, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+	rows, err := s.db.Query(`OPTIMIZE TABLE host_groups, hosts, containers, logs, users, user_groups, sessions, settings, pending_hosts`)
+	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`VACUUM`); err != nil {
-		return err
+	defer rows.Close()
+	for rows.Next() {
+		var table, op, kind, text string
+		if err := rows.Scan(&table, &op, &kind, &text); err != nil {
+			return err
+		}
+		if strings.EqualFold(kind, "error") {
+			return fmt.Errorf("optimize %s: %s", table, text)
+		}
 	}
-	_ = execPragma(s.db, "PRAGMA wal_checkpoint(TRUNCATE)")
-	return nil
+	return rows.Err()
 }

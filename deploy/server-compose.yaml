@@ -6,6 +6,9 @@
 # DLOG_PSK_KEY empty to generate the shared agent key in that same volume
 # (psk.id and psk.key). Set both to the id and the key when you already have
 # them. A set pair is written into the volume on every start.
+# Logs are stored in MySQL. DLOG_MYSQL_USER, DLOG_MYSQL_PASSWORD, and
+# DLOG_MYSQL_DATABASE are the account and database the server uses. The mysql
+# service creates that database on first start.
 # To install a TLS certificate, mount the files and set DLOG_TLS_CERT and
 # DLOG_TLS_KEY to the paths inside the container.
 # DLOG_PUBLISH_PORT is the host port forwarded to container port 8080. It is not
@@ -16,6 +19,23 @@
 # ownership automatically; if you replace dlog-data with a host bind mount,
 # make that directory writable by UID 65532 (or set `user:` on this service).
 services:
+  mysql:
+    image: docker.io/library/mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_USER: ${DLOG_MYSQL_USER:-dlog}
+      MYSQL_PASSWORD: ${DLOG_MYSQL_PASSWORD:-dlog}
+      MYSQL_DATABASE: ${DLOG_MYSQL_DATABASE:-dlog}
+      MYSQL_ROOT_PASSWORD: ${DLOG_MYSQL_ROOT_PASSWORD:-dlog-root}
+    volumes:
+      - dlog-mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+
   server:
     build:
       context: ..
@@ -23,11 +43,19 @@ services:
       target: server
     image: dlog-server:local
     restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
     ports:
       - "${DLOG_PUBLISH_PORT:-8080}:8080"
     environment:
       DLOG_ADDR: "${DLOG_ADDR:-:8080}"
       DLOG_DATA_DIR: /var/lib/dlog
+      DLOG_MYSQL_HOST: mysql
+      DLOG_MYSQL_PORT: "3306"
+      DLOG_MYSQL_USER: ${DLOG_MYSQL_USER:-dlog}
+      DLOG_MYSQL_PASSWORD: ${DLOG_MYSQL_PASSWORD:-dlog}
+      DLOG_MYSQL_DATABASE: ${DLOG_MYSQL_DATABASE:-dlog}
       DLOG_ADMIN_USER: ${DLOG_ADMIN_USER:-admin}
       DLOG_ADMIN_PASSWORD: ${DLOG_ADMIN_PASSWORD:-}
       DLOG_PSK_ID: ${DLOG_PSK_ID:-}
@@ -49,4 +77,5 @@ services:
       start_period: 5s
 
 volumes:
+  dlog-mysql:
   dlog-data:
